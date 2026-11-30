@@ -1,7 +1,9 @@
 //! Behaviour of a whole run, through `optimize` only.
 
 use super::*;
-use crate::model::{Goal, Piece, PieceGrain, Preference, Settings, Stock};
+use crate::model::{
+    Area, AreaKind, AreaShape, Goal, Piece, PieceGrain, Preference, Settings, Stock,
+};
 
 const PLY: &str = "Birch ply";
 
@@ -14,6 +16,7 @@ fn sheet_4x8(count: u32) -> Stock {
         width: 1220.0,
         count,
         grain: StockGrain::Length,
+        areas: Vec::new(),
     }
 }
 
@@ -276,4 +279,145 @@ fn prefer_saw_keeps_that_rectangle_on_the_saw() {
     let plan = optimize(&req);
     assert_eq!(plan.sheets[0].pieces.len(), 1);
     assert_eq!(plan.sheets[0].pieces[0].piece, "cleat");
+}
+
+/// A 100 mm knot (or figure) in the middle of a 4 × 8 sheet, of `kind`.
+fn sheet_with(kind: AreaKind) -> Stock {
+    Stock {
+        areas: vec![Area {
+            kind,
+            shape: AreaShape::Ellipse,
+            x: 1220.0,
+            y: 610.0,
+            length: 100.0,
+            width: 60.0,
+            angle: 30.0,
+        }],
+        ..sheet_4x8(1)
+    }
+}
+
+/// Twelve 600 × 280 shelves: enough to want the middle of the sheet.
+fn shelves(stock: Stock) -> Plan {
+    let mut req = request(vec![piece("shelf", 12, 600.0, 280.0)], vec![stock]);
+    req.settings.preference = Preference::SawOnly;
+    optimize(&req)
+}
+
+fn crosses(cut: &Cut, r: &Rect) -> bool {
+    let (lo_x, hi_x) = (cut.x1.min(cut.x2), cut.x1.max(cut.x2));
+    let (lo_y, hi_y) = (cut.y1.min(cut.y2), cut.y1.max(cut.y2));
+    lo_x < r.x + r.length - EPS
+        && hi_x > r.x + EPS
+        && lo_y < r.y + r.width - EPS
+        && hi_y > r.y + EPS
+}
+
+#[test]
+fn no_piece_covers_a_scrap_area_but_cuts_may_cross_it() {
+    let stock = sheet_with(AreaKind::Scrap);
+    let zone = stock.areas[0].bounds(Settings::default().area_margin);
+    let plan = shelves(stock);
+    check_sheets(&plan);
+    assert_eq!(plan.format, crate::FORMAT);
+    assert!(placed(&plan) >= 10, "most still fit: {}", placed(&plan));
+    for p in &plan.sheets[0].pieces {
+        assert!(
+            !crate::guillotine::overlaps(&p.at, &zone),
+            "{:?} covers the knot",
+            p.at
+        );
+    }
+    assert!(plan.sheets[0].kept.is_empty());
+}
+
+#[test]
+fn a_keep_area_comes_off_whole_with_no_piece_or_cut_on_it() {
+    let stock = sheet_with(AreaKind::Keep);
+    let zone = stock.areas[0].bounds(Settings::default().area_margin);
+    let plan = shelves(stock);
+    check_sheets(&plan);
+    let sheet = &plan.sheets[0];
+    assert_eq!(sheet.kept.len(), 1);
+    let k = sheet.kept[0];
+    assert!(
+        (k.x - zone.x).abs() < 1e-6 && (k.length - zone.length).abs() < 1e-6,
+        "{k:?}"
+    );
+    for p in &sheet.pieces {
+        assert!(!crate::guillotine::overlaps(&p.at, &zone));
+    }
+    for c in &sheet.cuts {
+        assert!(
+            !crosses(c, &zone),
+            "cut {} runs across the keep area",
+            c.order
+        );
+    }
+    // the cuts that free it come first, so it comes off before the pieces round it
+    assert!(sheet.cuts.len() >= 4);
+}
+
+#[test]
+fn a_blank_never_sits_on_an_area_either() {
+    let stock = sheet_with(AreaKind::Scrap);
+    let zone = stock.areas[0].bounds(Settings::default().area_margin);
+    let mut req = request(vec![piece("panel", 6, 700.0, 350.0)], vec![stock]);
+    req.settings.preference = Preference::CncOnly;
+    let plan = optimize(&req);
+    check_sheets(&plan);
+    assert!(!plan.sheets[0].blanks.is_empty());
+    for b in &plan.sheets[0].blanks {
+        assert!(!crate::guillotine::overlaps(&b.at, &zone));
+    }
+}
+
+#[test]
+fn a_turned_area_takes_the_box_round_it() {
+    let rect = Area {
+        shape: AreaShape::Rectangle,
+        x: 100.0,
+        y: 100.0,
+        length: 40.0,
+        width: 20.0,
+        angle: 90.0,
+        ..Area::default()
+    };
+    let b = rect.bounds(0.0);
+    assert!(
+        (b.length - 20.0).abs() < 1e-9 && (b.width - 40.0).abs() < 1e-9,
+        "{b:?}"
+    );
+    let circle = Area {
+        shape: AreaShape::Ellipse,
+        length: 50.0,
+        width: 50.0,
+        angle: 37.0,
+        ..rect
+    };
+    let b = circle.bounds(5.0);
+    assert!(
+        (b.length - 60.0).abs() < 1e-9 && (b.x - 70.0).abs() < 1e-9,
+        "{b:?}"
+    );
+}
+
+#[test]
+fn a_blank_turned_on_its_sheet_turns_its_parts_with_it() {
+    // a long narrow sheet: the bed-sized blank only fits turned
+    let narrow = Stock {
+        length: 2440.0,
+        width: 600.0,
+        grain: StockGrain::None,
+        ..sheet_4x8(1)
+    };
+    let mut req = request(vec![piece("foot", 1, 300.0, 100.0)], vec![narrow]);
+    req.bed = Some(Size {
+        length: 400.0,
+        width: 800.0,
+    });
+    req.settings.preference = Preference::CncOnly;
+    let plan = optimize(&req);
+    check_sheets(&plan);
+    assert_eq!(placed(&plan), 1);
 }

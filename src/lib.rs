@@ -13,5 +13,5 @@ pub mod size;
 pub use model::{Plan, Request};
 pub use plan::optimize;
 
-/// The version of the request and plan format. PowerWhittle checks it before sending.
-pub const FORMAT: u32 = 1;
+/// The version of the request and plan format, given in every plan. 2 added areas.
+pub const FORMAT: u32 = 2;
