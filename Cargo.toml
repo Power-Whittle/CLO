@@ -1,0 +1,19 @@
+[package]
+name = "powerwhittle-clo"
+description = "Cut List Optimizer add-on for PowerWhittle: plans how pieces are cut from sheets and boards, on the table saw and on the CNC. PowerWhittle runs it behind its Cut List Optimizer window"
+version = "0.1.0"
+edition = "2024"
+license-file = "LICENSE"
+publish = false
+
+[[bin]]
+name = "powerwhittle-clo"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+strip = true
+lto = "thin"
