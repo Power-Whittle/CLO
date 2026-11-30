@@ -4,8 +4,8 @@
 use crate::guillotine::{EPS, Fit, Item, SheetPack, Split};
 use crate::maxrects::Bin;
 use crate::model::{
-    Blank, Cut, Goal, Placement, Plan, Reason, Rect, Request, Route, Sheet, Size, StockGrain,
-    Unplaced,
+    AreaKind, Blank, Cut, Goal, Placement, Plan, Reason, Rect, Request, Route, Sheet, Size,
+    StockGrain, Unplaced,
 };
 use crate::orient::turns;
 use crate::route::{Way, decide, usable_bed};
@@ -29,7 +29,10 @@ struct Group {
 
 /// Plans the cut list in `req`.
 pub fn optimize(req: &Request) -> Plan {
-    let mut plan = Plan::default();
+    let mut plan = Plan {
+        format: crate::FORMAT,
+        ..Plan::default()
+    };
     let bed = usable_bed(req.bed, &req.settings);
     let mut groups: Vec<Group> = Vec::new();
     for (pi, piece) in req.pieces.iter().enumerate() {
@@ -331,6 +334,20 @@ fn usable(req: &Request, stock: usize) -> Rect {
     }
 }
 
+/// A new sheet of stock `stock`, its areas (with their margins) ready to work around.
+fn fresh(req: &Request, stock: usize, kerf: f64) -> SheetPack {
+    let margin = req.settings.area_margin.max(0.0);
+    let (mut keep, mut scrap) = (Vec::new(), Vec::new());
+    for a in &req.stock[stock].areas {
+        let r = a.bounds(margin);
+        match a.kind {
+            AreaKind::Keep => keep.push(r),
+            AreaKind::Scrap => scrap.push(r),
+        }
+    }
+    SheetPack::with_areas(usable(req, stock), kerf, &keep, &scrap)
+}
+
 fn break_down(
     req: &Request,
     items: &[Item],
@@ -350,10 +367,10 @@ fn break_down(
             .sheets
             .iter()
             .enumerate()
-            .filter_map(|(si, (_, p))| p.choose(item, fit).map(|(at, t, sc)| (si, at, t, sc)))
-            .min_by(|a, c| a.3.total_cmp(&c.3));
-        if let Some((si, at, turned, _)) = found {
-            b.sheets[si].1.place(item, at, turned, split);
+            .filter_map(|(si, (_, p))| p.choose(item, fit).map(|c| (si, c)))
+            .min_by(|a, c| a.1.score.total_cmp(&c.1.score));
+        if let Some((si, choice)) = found {
+            b.sheets[si].1.place(item, choice, split);
             continue;
         }
         let opened = stocks.iter().find_map(|&st| {
@@ -362,20 +379,18 @@ fn break_down(
             if count > 0 && used >= count {
                 return None;
             }
-            let pack = SheetPack::new(usable(req, st), kerf);
-            pack.choose(item, fit).map(|(at, t, _)| (st, pack, at, t))
+            let pack = fresh(req, st, kerf);
+            pack.choose(item, fit).map(|c| (st, pack, c))
         });
         match opened {
-            Some((st, mut pack, at, turned)) => {
-                pack.place(item, at, turned, split);
+            Some((st, mut pack, choice)) => {
+                pack.place(item, choice, split);
                 b.sheets.push((st, pack));
             }
             None => {
-                let fits_some = stocks.iter().any(|&st| {
-                    SheetPack::new(usable(req, st), kerf)
-                        .choose(item, fit)
-                        .is_some()
-                });
+                let fits_some = stocks
+                    .iter()
+                    .any(|&st| fresh(req, st, kerf).choose(item, fit).is_some());
                 let reason = if fits_some {
                     Reason::OutOfStock
                 } else {
@@ -464,6 +479,7 @@ fn emit(
             })
             .collect(),
         offcuts: Vec::new(),
+        kept: pack.kept.clone(),
         waste: 0.0,
     };
     let mut used = 0.0;
@@ -480,13 +496,20 @@ fn emit(
                 route: Route::Saw,
             });
         } else {
+            let draft = &blanks[key - saw.len()];
             sheet.blanks.push(Blank {
                 label: String::new(),
                 at,
-                parts: blanks[key - saw.len()].parts.clone(),
+                parts: if turned {
+                    turned_parts(&draft.parts, draft.size)
+                } else {
+                    draft.parts.clone()
+                },
             });
         }
     }
+    // what is kept whole is not scrap
+    used += pack.kept.iter().map(|k| k.length * k.width).sum::<f64>();
     let min = req.settings.min_offcut.max(0.0);
     for f in &pack.free {
         if f.length >= min - EPS && f.width >= min - EPS {
@@ -501,6 +524,24 @@ fn emit(
         0.0
     };
     sheet
+}
+
+/// A blank's parts once it is turned a quarter on its sheet: what ran along its length now
+/// runs along its width.
+fn turned_parts(parts: &[Placement], size: Size) -> Vec<Placement> {
+    parts
+        .iter()
+        .map(|p| Placement {
+            at: Rect {
+                x: size.width - (p.at.y + p.at.width),
+                y: p.at.x,
+                length: p.at.width,
+                width: p.at.length,
+            },
+            turned: !p.turned,
+            ..p.clone()
+        })
+        .collect()
 }
 
 /// Names blanks A, B, ... Z, AA, AB, ... in sheet order.

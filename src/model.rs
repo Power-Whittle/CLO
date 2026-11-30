@@ -114,6 +114,9 @@ pub struct Stock {
     /// How many there are; 0 means as many as needed.
     pub count: u32,
     pub grain: StockGrain,
+    /// Places on this sheet to work around (a knot, a split, a figure to save), in sheet
+    /// millimetres from its corner. Given for one particular sheet, so `count` is then 1.
+    pub areas: Vec<Area>,
 }
 
 impl Default for Stock {
@@ -126,8 +129,69 @@ impl Default for Stock {
             width: 0.0,
             count: 0,
             grain: StockGrain::None,
+            areas: Vec::new(),
         }
     }
+}
+
+/// A place on a sheet to work around: a rectangle or an ellipse, turned by `angle`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Area {
+    pub kind: AreaKind,
+    pub shape: AreaShape,
+    /// Its centre, from the sheet's corner.
+    pub x: f64,
+    pub y: f64,
+    /// Its size before it is turned: along X, along Y.
+    pub length: f64,
+    pub width: f64,
+    /// Turned anticlockwise, degrees.
+    pub angle: f64,
+}
+
+impl Area {
+    /// The box round it once turned, grown by `margin` on every side.
+    pub fn bounds(&self, margin: f64) -> Rect {
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        let (a, b) = (self.length / 2.0, self.width / 2.0);
+        let (hx, hy) = match self.shape {
+            AreaShape::Rectangle => (
+                (a * cos).abs() + (b * sin).abs(),
+                (a * sin).abs() + (b * cos).abs(),
+            ),
+            AreaShape::Ellipse => (
+                ((a * cos).powi(2) + (b * sin).powi(2)).sqrt(),
+                ((a * sin).powi(2) + (b * cos).powi(2)).sqrt(),
+            ),
+        };
+        let m = margin.max(0.0);
+        Rect {
+            x: self.x - hx - m,
+            y: self.y - hy - m,
+            length: 2.0 * (hx + m),
+            width: 2.0 * (hy + m),
+        }
+    }
+}
+
+/// What may happen to an area.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AreaKind {
+    /// Waste (a knot, a split): no piece may hold it, but saw cuts may run through it.
+    #[default]
+    Scrap,
+    /// Comes off whole: no piece holds it and no cut crosses it.
+    Keep,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AreaShape {
+    #[default]
+    Rectangle,
+    Ellipse,
 }
 
 /// Which way the stock's grain runs.
@@ -158,6 +222,8 @@ pub struct Settings {
     pub extra_for_trimming: f64,
     /// Leftovers smaller than this either way are scrap, not offcuts.
     pub min_offcut: f64,
+    /// Kept clear round every area, on top of the area itself.
+    pub area_margin: f64,
 }
 
 impl Default for Settings {
@@ -171,6 +237,7 @@ impl Default for Settings {
             clamp_margin: 12.7,
             extra_for_trimming: 0.0,
             min_offcut: 50.0,
+            area_margin: 6.35,
         }
     }
 }
@@ -260,6 +327,8 @@ pub struct Sheet {
     pub blanks: Vec<Blank>,
     pub cuts: Vec<Cut>,
     pub offcuts: Vec<Rect>,
+    /// The keep areas, with their margins, as they come off whole.
+    pub kept: Vec<Rect>,
     /// Share of the sheet that ends up as scrap (not pieces, blanks or offcuts), 0 to 1.
     pub waste: f64,
 }
@@ -300,6 +369,9 @@ pub enum Note {
 /// The answer.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Plan {
+    /// The format this engine answers in ([`crate::FORMAT`]), so PowerWhittle can tell an
+    /// add-on too old for what it asked.
+    pub format: u32,
     pub sheets: Vec<Sheet>,
     pub unplaced: Vec<Unplaced>,
     pub notes: Vec<Note>,
