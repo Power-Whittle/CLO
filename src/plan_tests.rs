@@ -421,3 +421,22 @@ fn a_blank_turned_on_its_sheet_turns_its_parts_with_it() {
     check_sheets(&plan);
     assert_eq!(placed(&plan), 1);
 }
+
+#[test]
+fn stock_with_no_thickness_or_material_takes_any_piece() {
+    let any = Stock {
+        material: String::new(),
+        thickness: 0.0,
+        ..sheet_4x8(1)
+    };
+    let plan = optimize(&request(vec![piece("shelf", 2, 600.0, 300.0)], vec![any]));
+    assert_eq!(placed(&plan), 2);
+    assert!(plan.unplaced.is_empty());
+    // a stock of another thickness still refuses it
+    let thin = Stock {
+        thickness: 6.0,
+        ..sheet_4x8(1)
+    };
+    let plan = optimize(&request(vec![piece("shelf", 1, 600.0, 300.0)], vec![thin]));
+    assert_eq!(placed(&plan), 0);
+}

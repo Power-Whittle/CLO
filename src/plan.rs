@@ -62,8 +62,8 @@ pub fn optimize(req: &Request) -> Plan {
     plan
 }
 
-/// The stock a piece can come from: same material (ignoring case) and thickness. A piece with
-/// no material or thickness given matches any.
+/// The stock a piece can come from: same material (ignoring case) and thickness. A blank
+/// material or a thickness of 0, on the piece or on the stock, matches any.
 fn candidates(req: &Request, piece: usize) -> Vec<usize> {
     let p = &req.pieces[piece];
     let material = p.material.trim().to_lowercase();
@@ -71,8 +71,11 @@ fn candidates(req: &Request, piece: usize) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter(|(_, s)| {
-            (material.is_empty() || s.material.trim().to_lowercase() == material)
-                && (p.thickness <= EPS || (s.thickness - p.thickness).abs() < 0.01)
+            let theirs = s.material.trim().to_lowercase();
+            (material.is_empty() || theirs.is_empty() || theirs == material)
+                && (p.thickness <= EPS
+                    || s.thickness <= EPS
+                    || (s.thickness - p.thickness).abs() < 0.01)
                 && s.length > EPS
                 && s.width > EPS
         })
