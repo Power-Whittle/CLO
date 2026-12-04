@@ -5,7 +5,7 @@
 id = "clo"
 name = "Cut List Optimizer"
 kind = "tool"
-version = "0.2.0"
+version = "0.2.1"
 needs_cutcraft = ">=0.7.10"
 platforms = ["windows-x64", "linux-x64", "macos-arm64", "macos-x64"]
 license = "LicenseRef-CutCraft"
