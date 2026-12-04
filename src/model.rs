@@ -117,6 +117,9 @@ pub struct Stock {
     /// Places on this sheet to work around (a knot, a split, a figure to save), in sheet
     /// millimetres from its corner. Given for one particular sheet, so `count` is then 1.
     pub areas: Vec<Area>,
+    /// A slab's real edge, in sheet millimetres from its corner: nothing is placed outside
+    /// it, though saw cuts may run through what is. Empty for a sheet.
+    pub outline: Vec<[f64; 2]>,
 }
 
 impl Default for Stock {
@@ -130,6 +133,7 @@ impl Default for Stock {
             count: 0,
             grain: StockGrain::None,
             areas: Vec::new(),
+            outline: Vec::new(),
         }
     }
 }

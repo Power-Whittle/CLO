@@ -17,6 +17,7 @@ fn sheet_4x8(count: u32) -> Stock {
         count,
         grain: StockGrain::Length,
         areas: Vec::new(),
+        outline: Vec::new(),
     }
 }
 
@@ -439,4 +440,40 @@ fn stock_with_no_thickness_or_material_takes_any_piece() {
     };
     let plan = optimize(&request(vec![piece("shelf", 1, 600.0, 300.0)], vec![thin]));
     assert_eq!(placed(&plan), 0);
+}
+
+/// A live-edge slab about 43 × 26 in, narrowing to 18 in at one end.
+fn slab() -> Stock {
+    Stock {
+        id: "slab".into(),
+        material: PLY.into(),
+        thickness: 19.0,
+        length: 1100.0,
+        width: 660.0,
+        count: 1,
+        grain: StockGrain::Length,
+        areas: Vec::new(),
+        outline: vec![[0.0, 100.0], [1100.0, 0.0], [1100.0, 660.0], [0.0, 560.0]],
+    }
+}
+
+#[test]
+fn pieces_on_a_slab_stay_inside_its_edge() {
+    let outline = crate::outline::Outline::new(&slab().outline).unwrap();
+    let mut req = request(vec![piece("board", 3, 900.0, 120.0)], vec![slab()]);
+    req.settings.preference = Preference::SawOnly;
+    let plan = optimize(&req);
+    assert_eq!(placed(&plan), 3, "{plan:#?}");
+    for s in &plan.sheets {
+        for p in &s.pieces {
+            assert!(outline.holds(&p.at), "{:?} is off the slab", p.at);
+        }
+        for o in &s.offcuts {
+            assert!(outline.holds(o), "offcut {o:?} is off the slab");
+        }
+    }
+    // a piece longer than the slab is wide at its narrow end still fits along it, but one
+    // that only fits in the bounding box does not
+    let req = request(vec![piece("wide", 1, 1050.0, 620.0)], vec![slab()]);
+    assert_eq!(placed(&optimize(&req)), 0);
 }
