@@ -348,7 +348,8 @@ fn fresh(req: &Request, stock: usize, kerf: f64) -> SheetPack {
             AreaKind::Scrap => scrap.push(r),
         }
     }
-    SheetPack::with_areas(usable(req, stock), kerf, &keep, &scrap)
+    let outline = crate::outline::Outline::new(&req.stock[stock].outline);
+    SheetPack::with_areas(usable(req, stock), kerf, &keep, &scrap).inside(outline)
 }
 
 fn break_down(
@@ -514,13 +515,18 @@ fn emit(
     // what is kept whole is not scrap
     used += pack.kept.iter().map(|k| k.length * k.width).sum::<f64>();
     let min = req.settings.min_offcut.max(0.0);
+    // on a slab, a leftover counts only where it is all slab
+    let outline = crate::outline::Outline::new(&st.outline);
     for f in &pack.free {
-        if f.length >= min - EPS && f.width >= min - EPS {
+        if f.length >= min - EPS
+            && f.width >= min - EPS
+            && outline.as_ref().is_none_or(|o| o.holds(f))
+        {
             used += f.length * f.width;
             sheet.offcuts.push(*f);
         }
     }
-    let whole = st.length * st.width;
+    let whole = outline.map_or(st.length * st.width, |o| o.area());
     sheet.waste = if whole > EPS {
         (1.0 - used / whole).max(0.0)
     } else {

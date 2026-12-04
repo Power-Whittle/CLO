@@ -83,6 +83,8 @@ pub struct SheetPack {
     pub kept: Vec<Rect>,
     /// The scrap areas (with margins): no item may cover one, but cuts may cross it.
     scrap: Vec<Rect>,
+    /// A slab's edge: nothing may be placed outside it.
+    outline: Option<crate::outline::Outline>,
     kerf: f64,
 }
 
@@ -101,12 +103,54 @@ impl SheetPack {
             placed: Vec::new(),
             kept: Vec::new(),
             scrap: scrap.iter().filter_map(|r| clip(r, &usable)).collect(),
+            outline: None,
             kerf,
         };
         for k in keep {
             s.carve(k);
         }
         s
+    }
+
+    /// The same, on a slab: nothing is placed outside `outline`.
+    pub fn inside(mut self, outline: Option<crate::outline::Outline>) -> Self {
+        self.outline = outline;
+        self
+    }
+
+    /// Whether `spot` is clear of scrap and inside the slab's edge.
+    fn clear(&self, spot: &Rect) -> bool {
+        !self.scrap.iter().any(|s| overlaps(s, spot))
+            && self.outline.as_ref().is_none_or(|o| o.holds(spot))
+    }
+
+    /// On a slab, the first place along each row of `f` (a step apart) where an item laid
+    /// `l` × `w` is inside the edge, as offsets from its corner.
+    fn slab_offsets(&self, f: &Rect, l: f64, w: f64) -> Vec<(f64, f64)> {
+        if self.outline.is_none() || l > f.length + EPS || w > f.width + EPS {
+            return Vec::new();
+        }
+        let step = (l.min(w) / 8.0).clamp(3.0, 25.0);
+        let mut out = Vec::new();
+        let mut dy = 0.0;
+        while dy <= f.width - w + EPS {
+            let mut dx = 0.0;
+            while dx <= f.length - l + EPS {
+                let spot = Rect {
+                    x: f.x + dx,
+                    y: f.y + dy,
+                    length: l,
+                    width: w,
+                };
+                if self.clear(&spot) {
+                    out.push((dx, dy));
+                    break;
+                }
+                dx += step;
+            }
+            dy += step;
+        }
+        out
     }
 
     /// Cuts `keep` free of every free rectangle it lies in: a cut each side of it, then above
@@ -177,9 +221,11 @@ impl SheetPack {
                 let dy = (s.y + s.width + k - f.y).max(0.0);
                 offsets.extend([(dx, 0.0), (0.0, dy), (dx, dy)]);
             }
-            for &(dx, dy) in &offsets {
-                for &turned in &item.turns {
-                    let (l, w) = item.laid(turned);
+            for &turned in &item.turns {
+                let (l, w) = item.laid(turned);
+                let mut offsets = offsets.clone();
+                offsets.extend(self.slab_offsets(f, l, w));
+                for &(dx, dy) in &offsets {
                     let (room_l, room_w) = (f.length - dx, f.width - dy);
                     if l > room_l + EPS || w > room_w + EPS {
                         continue;
@@ -190,7 +236,7 @@ impl SheetPack {
                         length: l,
                         width: w,
                     };
-                    if self.scrap.iter().any(|s| overlaps(s, &spot)) {
+                    if !self.clear(&spot) {
                         continue;
                     }
                     // a place past a scrap area wastes what is before it
